@@ -170,7 +170,76 @@ namespace lab6.Core
             }
         }
 
-        // Текстурированная заливка с поддержкой Z-буфера и интерполяцией (u, v) (Лаба №9, Задание 2)
+        public void FillPhongPolygon(List<Vertex2D> points, Point lightDir, float ambient, byte baseR, byte baseG, byte baseB)
+        {
+            if (points.Count < 3) return;
+
+            int minY = int.MaxValue, maxY = int.MinValue;
+            foreach (var p in points)
+            {
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+            }
+            minY = Math.Max(0, minY);
+            maxY = Math.Min(_height - 1, maxY);
+
+            for (int y = minY; y <= maxY; y++)
+            {
+                var intersections = new List<Vertex2D>();
+
+                for (int i = 0; i < points.Count; i++)
+                {
+                    var p1 = points[i];
+                    var p2 = points[(i + 1) % points.Count];
+                    if ((p1.y <= y && p2.y > y) || (p2.y <= y && p1.y > y))
+                    {
+                        double t = (double)(y - p1.y) / (p2.y - p1.y);
+                        intersections.Add(new Vertex2D
+                        {
+                            x = (int)(p1.x + t * (p2.x - p1.x)),
+                            z = p1.z + (float)(t * (p2.z - p1.z)),
+                            nx = p1.nx + t * (p2.nx - p1.nx),
+                            ny = p1.ny + t * (p2.ny - p1.ny),
+                            nz = p1.nz + t * (p2.nz - p1.nz)
+                        });
+                    }
+                }
+
+                intersections.Sort((a, c) => a.x.CompareTo(c.x));
+
+                for (int i = 0; i < intersections.Count - 1; i += 2)
+                {
+                    var left = intersections[i];
+                    var right = intersections[i + 1];
+                    int span = Math.Max(1, right.x - left.x);
+
+                    for (int x = Math.Max(0, left.x); x < Math.Min(_width, right.x); x++)
+                    {
+                        float t = (float)(x - left.x) / span;
+
+                        float z = left.z + (right.z - left.z) * t;
+                        double nx = left.nx + (right.nx - left.nx) * t;
+                        double ny = left.ny + (right.ny - left.ny) * t;
+                        double nz = left.nz + (right.nz - left.nz) * t;
+
+                        double len = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                        if (len < 1e-10) len = 1.0;
+                        nx /= len; ny /= len; nz /= len;
+
+                        double intensity = nx * lightDir.X + ny * lightDir.Y + nz * lightDir.Z;
+                        intensity = Math.Max(0, intensity);
+                        float brightness = ambient + (1 - ambient) * (float)intensity;
+
+                        byte r = (byte)Math.Min(255, baseR * brightness);
+                        byte g = (byte)Math.Min(255, baseG * brightness);
+                        byte b = (byte)Math.Min(255, baseB * brightness);
+
+                        SetPixel(x, y, r, g, b, 255, z);
+                    }
+                }
+            }
+        }
+
         public void FillTexturedPolygon(List<(int x, int y, float d, double u, double v)> points)
         {
             if (points.Count < 3 || _texturePixels == null) return;
@@ -232,7 +301,6 @@ namespace lab6.Core
                         byte g = _texturePixels[texIndex + 1];
                         byte r = _texturePixels[texIndex + 2];
 
-                        // Рисуем тексель через ваш Z-буфер!
                         SetPixel(x, y, r, g, b, 255, d);
                     }
                 }
@@ -264,7 +332,6 @@ namespace lab6.Core
             return new Point(nx, ny, nz);
         }
 
-        // Отсечение ближней плоскостью с сохранением индекса вершины (для освещения) и интерполяцией UV-координат (для текстур)
         private List<(Point pt, int idx, double u, double v)> clipNear(List<(Point pt, int idx, double u, double v)> points)
         {
             var outPoints = new List<(Point pt, int idx, double u, double v)>();
@@ -289,7 +356,7 @@ namespace lab6.Core
                         curr.pt.X + t * (next.pt.X - curr.pt.X),
                         curr.pt.Y + t * (next.pt.Y - curr.pt.Y),
                         Near),
-                        -1, // Новая точка на срезе не имеет исходного индекса вершины
+                        -1,
                         curr.u + t * (next.u - curr.u),
                         curr.v + t * (next.v - curr.v)));
                 }
@@ -304,7 +371,8 @@ namespace lab6.Core
             int renderMode,
             bool enableBackfaceCulling = false,
             Point? customViewVector = null,
-            Matrix4x4? viewMatrix = null)
+            Matrix4x4? viewMatrix = null,
+            int lightingModel = 0)
         {
             _isPerspective = isPerspective;
             _farDepth = isPerspective ? 0f : float.MaxValue;
@@ -321,18 +389,17 @@ namespace lab6.Core
 
             var toCam = Matrix4x4.Translate(0, 0, cameraDistance + 2);
 
-            // Только сбор и подготовка данных
             var vertexNormals = CalculateVertexNormals(poly);
 
-            // Параметры освещения
             Point lightDir = new Point(LightDir.X, LightDir.Y, LightDir.Z);
             double lightLen = Math.Sqrt(lightDir.X * lightDir.X + lightDir.Y * lightDir.Y + lightDir.Z * lightDir.Z);
             lightDir = new Point(lightDir.X / lightLen, lightDir.Y / lightLen, lightDir.Z / lightLen);
 
-            float ambient = 0.2f; // Фоновая освещённость
-            byte baseR = 100, baseG = 150, baseB = 220; // базовый цвет объекта
+            float ambient = 0.2f;
+            byte baseR = 100, baseG = 150, baseB = 220;
 
             var preparedGouraud = new List<List<Vertex2D>>();
+            var preparedPhong = new List<List<Vertex2D>>();
             var preparedTextured = new List<List<(int x, int y, float z, double u, double v)>>();
             var preparedWireframe = new List<List<(int x, int y, float z)>>();
 
@@ -340,11 +407,9 @@ namespace lab6.Core
             {
                 if (face.VertexIndices.Length < 3) continue;
 
-                // Подготовка UV для текстур
                 if (face.TexCoords == null || face.TexCoords.Length != face.VertexIndices.Length)
                     face.AssignDefaultUV(face.VertexIndices.Length);
 
-                // точки с исходными индексами и UV-координатами
                 var worldItems = new List<(Point pt, int idx, double u, double v)>();
                 for (int i = 0; i < face.VertexIndices.Length; i++)
                 {
@@ -359,11 +424,9 @@ namespace lab6.Core
                     worldItems.Add((wp, idx, u, v));
                 }
 
-                // все что за камерой убираем
                 worldItems = clipNear(worldItems);
                 if (worldItems.Count < 3) continue;
 
-                // Отсечение нелицевых граней
                 if (enableBackfaceCulling || EnableBackfaceCulling)
                 {
                     Point normal = CalculateFaceNormal(worldItems[0].pt, worldItems[1].pt, worldItems[2].pt);
@@ -377,40 +440,16 @@ namespace lab6.Core
                     {
                         if (Math.Abs(dotProduct / (nLen * vLen)) < 0.03) continue;
                     }
-
-                    /*Point v;
-                    if (customViewVector.HasValue)
-                    {
-                        v = new Point(-customViewVector.Value.X, -customViewVector.Value.Y, -customViewVector.Value.Z);
-                    }
-
-                    else if (isPerspective)
-                    {
-                        v = new Point(-worldItems[0].pt.X, -worldItems[0].pt.Y, -worldItems[0].pt.Z);
-                    }
-
-                    else
-                    {
-                        v = new Point(0, 0, -1);
-                    }
-
-                    double dotProduct = normal.X * v.X + normal.Y * v.Y + normal.Z * v.Z;
-                    if (dotProduct <= 0)
-                    {
-                        continue;
-                    }*/
                 }
 
-                // экранные точки с рассчитанным цветом и UV
                 var gouraudPts = new List<Vertex2D>();
+                var phongPts = new List<Vertex2D>();
                 var texturedPts = new List<(int x, int y, float z, double u, double v)>();
                 var wirePts = new List<(int x, int y, float z)>();
 
                 foreach (var item in worldItems)
                 {
                     var pt = item.pt;
-                    //if (isPerspective && viewMatrix == null) pt = pt.Transform(Matrix4x4.Translate(0, 0, cameraDistance + 2));
-
                     var projected = pt.Transform(projectionMatrix);
                     var normalized = projected.Normalize();
 
@@ -420,13 +459,10 @@ namespace lab6.Core
                     int sy = (int)Math.Round(centerY - normalized.Y * scale);
                     float sz = isPerspective ? (float)(1.0 / Math.Max(pt.Z, Near)) : (float)pt.Z;
 
-                    // ламберт
                     Point normal;
                     if (item.idx >= 0)
                     {
-                        // усреднённая нормаль для плавного Гуро
                         Point localN = vertexNormals[item.idx];
-                        // трансформируем нормаль ротацией modelMatrix (без translate)
                         normal = new Point(
                             localN.X * modelMatrix.M11 + localN.Y * modelMatrix.M21 + localN.Z * modelMatrix.M31,
                             localN.X * modelMatrix.M12 + localN.Y * modelMatrix.M22 + localN.Z * modelMatrix.M32,
@@ -436,17 +472,13 @@ namespace lab6.Core
                     }
                     else
                     {
-                        // Для новых точек, берём нормаль грани для точек из clipNear
                         normal = CalculateFaceNormal(worldItems[0].pt, worldItems[1].pt, worldItems[2].pt);
                         double nLen = Math.Sqrt(normal.X * normal.X + normal.Y * normal.Y + normal.Z * normal.Z);
                         if (nLen > 1e-10) normal = new Point(normal.X / nLen, normal.Y / nLen, normal.Z / nLen);
                     }
 
-                    // Скалярное произведение N · L
                     double intensity = normal.X * lightDir.X + normal.Y * lightDir.Y + normal.Z * lightDir.Z;
-                    intensity = Math.Max(0, intensity); // max(0, N·L)
-
-                    // Итоговая яркость - фоновая + диффузная
+                    intensity = Math.Max(0, intensity);
                     float brightness = ambient + (1 - ambient) * (float)intensity;
 
                     gouraudPts.Add(new Vertex2D
@@ -459,43 +491,56 @@ namespace lab6.Core
                         b = baseB * brightness
                     });
 
+                    phongPts.Add(new Vertex2D
+                    {
+                        x = sx,
+                        y = sy,
+                        z = sz,
+                        nx = normal.X,
+                        ny = normal.Y,
+                        nz = normal.Z
+                    });
+
                     texturedPts.Add((sx, sy, sz, item.u, item.v));
                     wirePts.Add((sx, sy, sz));
                 }
 
                 if (gouraudPts.Count >= 3) preparedGouraud.Add(gouraudPts);
+                if (phongPts.Count >= 3) preparedPhong.Add(phongPts);
                 if (texturedPts.Count >= 3) preparedTextured.Add(texturedPts);
                 if (wirePts.Count >= 3) preparedWireframe.Add(wirePts);
             }
 
-            // Заливаем грань в зависимости от режима
             if (renderMode == 1 || renderMode == 2)
             {
-                foreach (var pts in preparedGouraud)
+                if (lightingModel == 1)
                 {
-                    FillPolygon(pts);
+                    foreach (var pts in preparedPhong) FillPhongPolygon(pts, lightDir, ambient, baseR, baseG, baseB);
+                }
+                else
+                {
+                    foreach (var pts in preparedGouraud) FillPolygon(pts);
                 }
             }
             else if (renderMode == 3)
             {
                 if (HasTexture)
                 {
-                    foreach (var pts in preparedTextured)
-                    {
-                        FillTexturedPolygon(pts);
-                    }
+                    foreach (var pts in preparedTextured) FillTexturedPolygon(pts);
                 }
                 else
                 {
-                    // Фоллбэк на Гуро, если текстура не загружена, чтобы не было серых плоских граней
-                    foreach (var pts in preparedGouraud)
+                    if (lightingModel == 1)
                     {
-                        FillPolygon(pts);
+                        foreach (var pts in preparedPhong) FillPhongPolygon(pts, lightDir, ambient, baseR, baseG, baseB);
+                    }
+                    else
+                    {
+                        foreach (var pts in preparedGouraud) FillPolygon(pts);
                     }
                 }
             }
 
-            // Отрисовка каркаса
             if (renderMode == 0 || renderMode == 2)
             {
                 foreach (var pts in preparedWireframe)

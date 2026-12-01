@@ -17,6 +17,7 @@ namespace lab6
 
         private Renderer _renderer;
         private int _renderMode = 1;
+        private int _lightingModel = 0; // 0 = Гуро, 1 = Фонг
         private double _cameraOrbitAngle = 0;
         private bool _isSurface = false;
 
@@ -64,7 +65,7 @@ namespace lab6
 
             UpdateStats();
             _isSurface = false;
-      
+
             Render();
         }
 
@@ -250,7 +251,8 @@ namespace lab6
                 _renderMode,
                 enableCulling,
                 viewVector,
-                viewMatrix
+                viewMatrix,
+                _lightingModel
             );
 
             RenderImage.Source = bitmap;
@@ -339,6 +341,13 @@ namespace lab6
             Render();
         }
 
+        private void LightingModelSelector_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded) return;
+            _lightingModel = LightingModelSelector.SelectedIndex;
+            Render();
+        }
+
         private void BuildSurface_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -406,7 +415,7 @@ namespace lab6
 
             UpdateStats();
 
-            _isSurface = false; 
+            _isSurface = false;
             Render();
         }
 
