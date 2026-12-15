@@ -8,21 +8,26 @@
 
 const float PI = 3.14159265359f;
 
+// ВЕРШИННЫЙ ШЕЙДЕР: добавили атрибут цвета и out-переменную
 const char* VertexShaderSource = R"(
     #version 330 core
     layout(location = 0) in vec2 coord;
+    layout(location = 1) in vec3 color;
     uniform float uAspect;
+    out vec3 vColor;
     void main() {
         gl_Position = vec4(coord.x / uAspect, coord.y, 0.0, 1.0);
+        vColor = color;
     }
 )";
 
+// ФРАГМЕНТНЫЙ ШЕЙДЕР: получаем интерполированный цвет
 const char* FragShaderSource = R"(
     #version 330 core
     out vec4 color;
+    in vec3 vColor;
     void main() {
-        // Базовый цвет (во 2-4 частях коллеги заменят его на константу, uniform и градиент)
-        color = vec4(0.2f, 0.75f, 0.45f, 1.0f);
+        color = vec4(vColor, 1.0f);
     }
 )";
 
@@ -33,7 +38,7 @@ GLuint VAO_Pentagon, VBO_Pentagon;
 
 int fanVertexCount = 0;
 int pentagonVertexCount = 0;
-int currentShape = 1; // 1 - Четырёхугольник, 2 - Веер, 3 - Правильный пятиугольник
+int currentShape = 1;
 
 void ShaderLog(GLuint shader) {
     GLint infologLen = 0;
@@ -72,6 +77,7 @@ void InitShader() {
     glDeleteShader(fShader);
 }
 
+// SetupVAO: теперь 5 float на вершину (X, Y, R, G, B)
 void SetupVAO(GLuint& VAO, GLuint& VBO, const std::vector<float>& vertices) {
     glGenVertexArrays(1, &VAO);
     glGenBuffers(1, &VBO);
@@ -80,27 +86,35 @@ void SetupVAO(GLuint& VAO, GLuint& VBO, const std::vector<float>& vertices) {
     glBindBuffer(GL_ARRAY_BUFFER, VBO);
     glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(float), vertices.data(), GL_STATIC_DRAW);
 
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, (GLvoid*)0);
+    // Атрибут 0: координаты (2 float), stride = 5 float, offset = 0
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (GLvoid*)0);
     glEnableVertexAttribArray(0);
+
+    // Атрибут 1: цвет (3 float), stride = 5 float, offset = 2 float
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (GLvoid*)(2 * sizeof(float)));
+    glEnableVertexAttribArray(1);
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }
 
 void InitVBO() {
-    // 1. ЧЕТЫРЁХУГОЛЬНИК (2 треугольника = 6 вершин)
+    // 1. ЧЕТЫРЁХУГОЛЬНИК: 4 угла = 4 разных цвета
+    // Формат: X, Y, R, G, B
     std::vector<float> quadVertices = {
-        -0.5f,  0.5f,
-        -0.5f, -0.5f,
-         0.5f, -0.5f,
+        // Треугольник 1
+        -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,  // Верхний левый — красный
+        -0.5f, -0.5f,  0.0f, 1.0f, 0.0f,  // Нижний левый — зелёный
+         0.5f, -0.5f,  0.0f, 0.0f, 1.0f,  // Нижний правый — синий
 
-        -0.5f,  0.5f,
-         0.5f, -0.5f,
-         0.5f,  0.5f
+         // Треугольник 2
+         -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,  // Верхний левый — красный
+          0.5f, -0.5f,  0.0f, 0.0f, 1.0f,  // Нижний правый — синий
+          0.5f,  0.5f,  1.0f, 1.0f, 0.0f   // Верхний правый — жёлтый
     };
     SetupVAO(VAO_Quad, VBO_Quad, quadVertices);
 
-    // 2. ВЕЕР (5 секторов-треугольников от нижней точки = 15 вершин)
+    // 2. ВЕЕР: цвет зависит от угла сектора (радуга)
     std::vector<float> fanVertices;
     float cx = 0.0f, cy = -0.6f;
     float radius = 1.1f;
@@ -109,39 +123,86 @@ void InitVBO() {
     float endAngle = 5.0f * PI / 6.0f;
     float step = (endAngle - startAngle) / sectors;
 
+    // Цвет центра — белый (нейтральный, чтобы градиент шёл от него)
+    float centerColor[3] = { 1.0f, 1.0f, 1.0f };
+
     for (int i = 0; i < sectors; ++i) {
         float a1 = startAngle + i * step;
         float a2 = startAngle + (i + 1) * step;
 
+        // Цвет зависит от угла: используем sin/cos для плавного перехода
+        float r1 = 0.5f + 0.5f * std::cos(a1);
+        float g1 = 0.5f + 0.5f * std::sin(a1);
+        float b1 = 0.5f + 0.5f * std::cos(a1 + 2.0f * PI / 3.0f);
+
+        float r2 = 0.5f + 0.5f * std::cos(a2);
+        float g2 = 0.5f + 0.5f * std::sin(a2);
+        float b2 = 0.5f + 0.5f * std::cos(a2 + 2.0f * PI / 3.0f);
+
+        // Центральная вершина
         fanVertices.push_back(cx);
         fanVertices.push_back(cy);
+        fanVertices.push_back(centerColor[0]);
+        fanVertices.push_back(centerColor[1]);
+        fanVertices.push_back(centerColor[2]);
 
+        // Первая точка дуги
         fanVertices.push_back(cx + radius * std::cos(a1));
         fanVertices.push_back(cy + radius * std::sin(a1));
+        fanVertices.push_back(r1);
+        fanVertices.push_back(g1);
+        fanVertices.push_back(b1);
 
+        // Вторая точка дуги
         fanVertices.push_back(cx + radius * std::cos(a2));
         fanVertices.push_back(cy + radius * std::sin(a2));
+        fanVertices.push_back(r2);
+        fanVertices.push_back(g2);
+        fanVertices.push_back(b2);
     }
-    fanVertexCount = static_cast<int>(fanVertices.size() / 2);
+    fanVertexCount = static_cast<int>(fanVertices.size() / 5);
     SetupVAO(VAO_Fan, VBO_Fan, fanVertices);
 
-    // 3. ПРАВИЛЬНЫЙ ПЯТИУГОЛЬНИК (5 треугольников из центра = 15 вершин)
+    // 3. ПРАВИЛЬНЫЙ ПЯТИУГОЛЬНИК: 5 цветов по вершинам + белый центр
     std::vector<float> pentagonVertices;
     float pentRadius = 0.65f;
+
+    // Палитра для 5 вершин пятиугольника
+    float palette[5][3] = {
+        {1.0f, 0.2f, 0.2f},  // красный
+        {1.0f, 0.8f, 0.0f},  // оранжевый
+        {0.2f, 1.0f, 0.4f},  // зелёный
+        {0.2f, 0.6f, 1.0f},  // голубой
+        {0.8f, 0.2f, 1.0f}   // фиолетовый
+    };
+
     for (int i = 0; i < 5; ++i) {
         float a1 = PI / 2.0f + i * (2.0f * PI / 5.0f);
         float a2 = PI / 2.0f + (i + 1) * (2.0f * PI / 5.0f);
 
+        // Центр — белый
         pentagonVertices.push_back(0.0f);
         pentagonVertices.push_back(0.0f);
+        pentagonVertices.push_back(1.0f);
+        pentagonVertices.push_back(1.0f);
+        pentagonVertices.push_back(1.0f);
 
+        // Первая вершина контура
         pentagonVertices.push_back(pentRadius * std::cos(a1));
         pentagonVertices.push_back(pentRadius * std::sin(a1));
+        pentagonVertices.push_back(palette[i][0]);
+        pentagonVertices.push_back(palette[i][1]);
+        pentagonVertices.push_back(palette[i][2]);
 
+        // Вторая вершина контура
         pentagonVertices.push_back(pentRadius * std::cos(a2));
         pentagonVertices.push_back(pentRadius * std::sin(a2));
+        int nextIdx = (i + 1) % 5;
+        pentagonVertices.push_back(palette[nextIdx][0]);
+        pentagonVertices.push_back(palette[nextIdx][1]);
+        pentagonVertices.push_back(palette[nextIdx][2]);
     }
-    pentagonVertexCount = static_cast<int>(pentagonVertices.size() / 2);
+    pentagonVertexCount = static_cast<int>(pentagonVertices.size() / 5);
     SetupVAO(VAO_Pentagon, VBO_Pentagon, pentagonVertices);
 }
 
@@ -171,7 +232,6 @@ void Draw(GLFWwindow* window) {
     glBindVertexArray(0);
     glUseProgram(0);
 }
-
 
 void Release() {
     glUseProgram(0);
@@ -203,7 +263,7 @@ int main() {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-    GLFWwindow* window = glfwCreateWindow(700, 700, "Lab 11 - Part 1 (Keys: 1-Quad, 2-Fan, 3-Pentagon)", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(700, 700, "Lab 11 - Gradient (Keys: 1-Quad, 2-Fan, 3-Pentagon)", NULL, NULL);
     if (!window) {
         glfwTerminate();
         return -1;
