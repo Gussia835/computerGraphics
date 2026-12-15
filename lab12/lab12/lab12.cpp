@@ -6,65 +6,70 @@
 
 #pragma comment(lib, "opengl32.lib")
 
-// Вершинный шейдер: принимает 3D-позицию и цвет из VBO (interleaved, слайд 32 лекции VBO/VAO)
-// Смещение uOffset и поворот задаются через uniform (слайд 10 и 26 лекции GLSL)
-const char* VertexShaderSource = R"(
+const float PI = 3.14159265359f;
+
+const char* VertexShaderTetra = R"(
     #version 330 core
     layout(location = 0) in vec3 aPos;
     layout(location = 1) in vec3 aColor;
-
     out vec3 vColor;
-
     uniform vec3 uOffset;
     uniform float uAspect;
-
     void main() {
-        // Небольшой фиксированный поворот, чтобы были видны грани 3D-тетраэдра (как на примере)
         float angleY = 0.55;
         float angleX = 0.35;
-
-        // Поворот вокруг Y
         mat3 rotY = mat3(
              cos(angleY), 0.0, sin(angleY),
              0.0,         1.0, 0.0,
             -sin(angleY), 0.0, cos(angleY)
         );
-
-        // Поворот вокруг X
         mat3 rotX = mat3(
             1.0, 0.0,          0.0,
             0.0, cos(angleX), -sin(angleX),
             0.0, sin(angleX),  cos(angleX)
         );
-
         vec3 pos = rotX * rotY * aPos + uOffset;
-
-        // Коррекция пропорций окна и передача глубины Z
         gl_Position = vec4(pos.x / uAspect, pos.y, pos.z * 0.5, 1.0);
         vColor = aColor;
     }
 )";
 
-// Фрагментный шейдер: выводит интерполированный цвет вершины (слайд 44 лекции GLSL)
+const char* VertexShaderCircle = R"(
+    #version 330 core
+    layout(location = 0) in vec2 aPos;
+    layout(location = 1) in vec3 aColor;
+    out vec3 vColor;
+    uniform vec2 uScale;
+    uniform vec2 uOffset;
+    uniform float uAspect;
+    void main() {
+        vec2 pos = aPos * uScale + uOffset;
+        gl_Position = vec4(pos.x / uAspect, pos.y, 0.0, 1.0);
+        vColor = aColor;
+    }
+)";
+
 const char* FragShaderSource = R"(
     #version 330 core
     in vec3 vColor;
     out vec4 FragColor;
-
     void main() {
         FragColor = vec4(vColor, 1.0);
     }
 )";
 
-GLuint Program;
+GLuint ProgramTetra, ProgramCircle;
 GLuint VAO_Tetra, VBO_Tetra;
+GLuint VAO_Circle, VBO_Circle;
 
-// Вектор смещения тетраэдра (управляется с клавиатуры)
-float offsetX = 0.0f;
-float offsetY = 0.0f;
-float offsetZ = 0.0f;
+GLint locTetraAspect, locTetraOffset;
+GLint locCircleAspect, locCircleScale, locCircleOffset;
 
-int currentTask = 1; // 1 - Тетраэдр (остальные 2-4 добавят одногруппники)
+float offsetX = 0.0f, offsetY = 0.0f, offsetZ = 0.0f;
+float circOffsetX = 0.0f, circOffsetY = 0.0f;
+float circScaleX = 1.0f, circScaleY = 1.0f;
+
+int currentTask = 4;
 
 void ShaderLog(GLuint shader) {
     GLint infologLen = 0;
@@ -76,9 +81,9 @@ void ShaderLog(GLuint shader) {
     }
 }
 
-void InitShader() {
+GLuint CompileProgram(const char* vertSrc) {
     GLuint vShader = glCreateShader(GL_VERTEX_SHADER);
-    glShaderSource(vShader, 1, &VertexShaderSource, NULL);
+    glShaderSource(vShader, 1, &vertSrc, NULL);
     glCompileShader(vShader);
     ShaderLog(vShader);
 
@@ -87,39 +92,60 @@ void InitShader() {
     glCompileShader(fShader);
     ShaderLog(fShader);
 
-    Program = glCreateProgram();
-    glAttachShader(Program, vShader);
-    glAttachShader(Program, fShader);
-    glLinkProgram(Program);
+    GLuint prog = glCreateProgram();
+    glAttachShader(prog, vShader);
+    glAttachShader(prog, fShader);
+    glLinkProgram(prog);
+
+    int link_ok;
+    glGetProgramiv(prog, GL_LINK_STATUS, &link_ok);
+    if (!link_ok) std::cout << "Error link shaders\n";
 
     glDeleteShader(vShader);
     glDeleteShader(fShader);
+    return prog;
+}
+
+void InitShaders() {
+    ProgramTetra = CompileProgram(VertexShaderTetra);
+    ProgramCircle = CompileProgram(VertexShaderCircle);
+
+    locTetraAspect = glGetUniformLocation(ProgramTetra, "uAspect");
+    locTetraOffset = glGetUniformLocation(ProgramTetra, "uOffset");
+    locCircleAspect = glGetUniformLocation(ProgramCircle, "uAspect");
+    locCircleScale = glGetUniformLocation(ProgramCircle, "uScale");
+    locCircleOffset = glGetUniformLocation(ProgramCircle, "uOffset");
+}
+
+void HSVtoRGB(float h, float s, float v, float& r, float& g, float& b) {
+    float c = v * s;
+    float hp = h / 60.0f;
+    float x = c * (1.0f - std::fabs(std::fmod(hp, 2.0f) - 1.0f));
+    float m = v - c;
+    float rp, gp, bp;
+    if (hp < 1) { rp = c; gp = x; bp = 0; }
+    else if (hp < 2) { rp = x; gp = c; bp = 0; }
+    else if (hp < 3) { rp = 0; gp = c; bp = x; }
+    else if (hp < 4) { rp = 0; gp = x; bp = c; }
+    else if (hp < 5) { rp = x; gp = 0; bp = c; }
+    else { rp = c; gp = 0; bp = x; }
+    r = rp + m; g = gp + m; b = bp + m;
 }
 
 void InitTetrahedron() {
-    // 4 уникальные вершины тетраэдра (координаты XYZ и цвета RGB)
-    // Вершина 0: Верхняя (Красная)
     float p0[] = { 0.0f,  0.65f,  0.0f,   1.0f, 0.0f, 0.0f };
-    // Вершина 1: Передняя левая (Синяя/Фиолетовая)
     float p1[] = { -0.55f, -0.45f,  0.45f,  0.2f, 0.0f, 1.0f };
-    // Вершина 2: Передняя правая (Зелёная)
     float p2[] = { 0.55f, -0.45f,  0.45f,  0.0f, 1.0f, 0.0f };
-    // Вершина 3: Задняя (Голубая/Бирюзовая)
     float p3[] = { 0.0f, -0.45f, -0.55f,  0.0f, 0.9f, 0.9f };
 
-    // Собираем 4 треугольные грани = 12 вершин (Interleaved VBO: 6 float на вершину)
     std::vector<float> vertices;
     auto addVertex = [&](float* p) {
         for (int i = 0; i < 6; ++i) vertices.push_back(p[i]);
         };
 
-    // Грань 1 (передняя)
     addVertex(p0); addVertex(p1); addVertex(p2);
-    // Грань 2 (правая)
     addVertex(p0); addVertex(p2); addVertex(p3);
-    // Грань 3 (левая)
     addVertex(p0); addVertex(p3); addVertex(p1);
-    // Грань 4 (основание)
     addVertex(p1); addVertex(p3); addVertex(p2);
 
     glGenVertexArrays(1, &VAO_Tetra);
@@ -129,11 +155,8 @@ void InitTetrahedron() {
     glBindBuffer(GL_ARRAY_BUFFER, VBO_Tetra);
     glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(float), vertices.data(), GL_STATIC_DRAW);
 
-    // Атрибут 0: координаты (3 float, stride = 6 * float, offset = 0)
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (GLvoid*)0);
     glEnableVertexAttribArray(0);
-
-    // Атрибут 1: цвет (3 float, stride = 6 * float, offset = 3 * float)
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (GLvoid*)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
 
@@ -141,19 +164,75 @@ void InitTetrahedron() {
     glBindVertexArray(0);
 }
 
-void Draw(GLFWwindow* window) {
-    glUseProgram(Program);
+void InitCircle() {
+    const int segments = 64;
+    const float radius = 0.6f;
+    std::vector<float> vertices;
 
+    for (int i = 0; i < segments; ++i) {
+        float a1 = (float)i / segments * 2.0f * PI;
+        float a2 = (float)(i + 1) / segments * 2.0f * PI;
+        float h1 = (float)i / segments * 360.0f;
+        float h2 = (float)(i + 1) / segments * 360.0f;
+
+        float r1, g1, b1, r2, g2, b2;
+        HSVtoRGB(h1, 1.0f, 1.0f, r1, g1, b1);
+        HSVtoRGB(h2, 1.0f, 1.0f, r2, g2, b2);
+
+        vertices.push_back(0.0f);
+        vertices.push_back(0.0f);
+        vertices.push_back(1.0f);
+        vertices.push_back(1.0f);
+        vertices.push_back(1.0f);
+
+        vertices.push_back(radius * std::cos(a1));
+        vertices.push_back(radius * std::sin(a1));
+        vertices.push_back(r1);
+        vertices.push_back(g1);
+        vertices.push_back(b1);
+
+        vertices.push_back(radius * std::cos(a2));
+        vertices.push_back(radius * std::sin(a2));
+        vertices.push_back(r2);
+        vertices.push_back(g2);
+        vertices.push_back(b2);
+    }
+
+    glGenVertexArrays(1, &VAO_Circle);
+    glGenBuffers(1, &VBO_Circle);
+
+    glBindVertexArray(VAO_Circle);
+    glBindBuffer(GL_ARRAY_BUFFER, VBO_Circle);
+    glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(float), vertices.data(), GL_STATIC_DRAW);
+
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (GLvoid*)0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (GLvoid*)(2 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+}
+
+void Draw(GLFWwindow* window) {
     int width, height;
     glfwGetFramebufferSize(window, &width, &height);
     float aspect = (height > 0) ? (float)width / (float)height : 1.0f;
 
-    glUniform1f(glGetUniformLocation(Program, "uAspect"), aspect);
-    glUniform3f(glGetUniformLocation(Program, "uOffset"), offsetX, offsetY, offsetZ);
-
     if (currentTask == 1) {
+        glUseProgram(ProgramTetra);
+        glUniform1f(locTetraAspect, aspect);
+        glUniform3f(locTetraOffset, offsetX, offsetY, offsetZ);
         glBindVertexArray(VAO_Tetra);
-        glDrawArrays(GL_TRIANGLES, 0, 12); // 4 грани * 3 вершины = 12
+        glDrawArrays(GL_TRIANGLES, 0, 12);
+    }
+    else if (currentTask == 4) {
+        glUseProgram(ProgramCircle);
+        glUniform1f(locCircleAspect, aspect);
+        glUniform2f(locCircleScale, circScaleX, circScaleY);
+        glUniform2f(locCircleOffset, circOffsetX, circOffsetY);
+        glBindVertexArray(VAO_Circle);
+        glDrawArrays(GL_TRIANGLES, 0, 64 * 3);
     }
 
     glBindVertexArray(0);
@@ -161,27 +240,40 @@ void Draw(GLFWwindow* window) {
 }
 
 void Release() {
-    glUseProgram(0);
-    glDeleteProgram(Program);
+    glDeleteProgram(ProgramTetra);
+    glDeleteProgram(ProgramCircle);
     glDeleteVertexArrays(1, &VAO_Tetra);
     glDeleteBuffers(1, &VBO_Tetra);
+    glDeleteVertexArrays(1, &VAO_Circle);
+    glDeleteBuffers(1, &VBO_Circle);
 }
 
-// Управление перемещением тетраэдра вдоль осей X, Y, Z
 void ProcessInput(GLFWwindow* window) {
-    float speed = 0.015f;
-    if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
-        offsetX -= speed;
-    if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
-        offsetX += speed;
-    if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
-        offsetY += speed;
-    if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
-        offsetY -= speed;
-    if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS)
-        offsetZ -= speed; // приблизить
-    if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS)
-        offsetZ += speed; // отдалить
+    if (glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS) currentTask = 1;
+    if (glfwGetKey(window, GLFW_KEY_4) == GLFW_PRESS) currentTask = 4;
+
+    float moveSpeed = 0.015f;
+    float scaleSpeed = 0.02f;
+
+    if (currentTask == 1) {
+        if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) offsetX -= moveSpeed;
+        if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) offsetX += moveSpeed;
+        if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) offsetY += moveSpeed;
+        if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) offsetY -= moveSpeed;
+        if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) offsetZ -= moveSpeed;
+        if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) offsetZ += moveSpeed;
+    }
+    else if (currentTask == 4) {
+        if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) circOffsetX -= moveSpeed;
+        if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) circOffsetX += moveSpeed;
+        if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) circOffsetY += moveSpeed;
+        if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) circOffsetY -= moveSpeed;
+        if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) circScaleX += scaleSpeed;
+        if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) circScaleX -= scaleSpeed;
+        if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS) circScaleY += scaleSpeed;
+        if (glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS) circScaleY -= scaleSpeed;
+        if (glfwGetKey(window, GLFW_KEY_Z) == GLFW_PRESS) { circScaleX = 1.0f; circScaleY = 1.0f; }
+    }
 }
 
 void FramebufferSizeCallback(GLFWwindow* window, int width, int height) {
@@ -195,7 +287,7 @@ int main() {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-    GLFWwindow* window = glfwCreateWindow(750, 750, "Lab 12 - Part 1: Gradient Tetrahedron (Move: WASD/Arrows, Z: Q/E)", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(750, 750, "Lab 12 - Keys: 1=Tetra, 4=Circle | Circle: WASD move, Q/E scaleX, R/F scaleY, Z reset", NULL, NULL);
     if (!window) {
         glfwTerminate();
         return -1;
@@ -207,11 +299,11 @@ int main() {
     glewExperimental = GL_TRUE;
     glewInit();
 
-    // Включаем тест глубины, чтобы ближние грани тетраэдра перекрывали дальние (слайд 14 VBO/VAO)
     glEnable(GL_DEPTH_TEST);
 
-    InitShader();
+    InitShaders();
     InitTetrahedron();
+    InitCircle();
 
     while (!glfwWindowShouldClose(window)) {
         ProcessInput(window);
