@@ -8,7 +8,7 @@
 
 const float PI = 3.14159265359f;
 
-// ВЕРШИННЫЙ ШЕЙДЕР: добавили атрибут цвета и out-переменную
+// ВЕРШИННЫЙ ШЕЙДЕР: без изменений (атрибут цвета + out-переменная)
 const char* VertexShaderSource = R"(
     #version 330 core
     layout(location = 0) in vec2 coord;
@@ -21,13 +21,24 @@ const char* VertexShaderSource = R"(
     }
 )";
 
-// ФРАГМЕНТНЫЙ ШЕЙДЕР: получаем интерполированный цвет
+// ФРАГМЕНТНЫЙ ШЕЙДЕР: три режима закрашивания через uMode
+// uMode == 0 — градиент (цвет из атрибута, пункт 4)
+// uMode == 1 — плоский цвет константой в шейдере (пункт 2)
+// uMode == 2 — плоский цвет из uniform-переменной (пункт 3)
 const char* FragShaderSource = R"(
     #version 330 core
     out vec4 color;
     in vec3 vColor;
+    uniform int uMode;
+    uniform vec3 uColor;
     void main() {
-        color = vec4(vColor, 1.0f);
+        if (uMode == 0) {
+            color = vec4(vColor, 1.0);
+        } else if (uMode == 1) {
+            color = vec4(0.2, 0.8, 0.3, 1.0);
+        } else {
+            color = vec4(uColor, 1.0);
+        }
     }
 )";
 
@@ -39,6 +50,7 @@ GLuint VAO_Pentagon, VBO_Pentagon;
 int fanVertexCount = 0;
 int pentagonVertexCount = 0;
 int currentShape = 1;
+int renderMode = 0; // 0 — градиент, 1 — константа в шейдере, 2 — uniform
 
 void ShaderLog(GLuint shader) {
     GLint infologLen = 0;
@@ -77,7 +89,7 @@ void InitShader() {
     glDeleteShader(fShader);
 }
 
-// SetupVAO: теперь 5 float на вершину (X, Y, R, G, B)
+// SetupVAO: 5 float на вершину (X, Y, R, G, B)
 void SetupVAO(GLuint& VAO, GLuint& VBO, const std::vector<float>& vertices) {
     glGenVertexArrays(1, &VAO);
     glGenBuffers(1, &VBO);
@@ -100,7 +112,6 @@ void SetupVAO(GLuint& VAO, GLuint& VBO, const std::vector<float>& vertices) {
 
 void InitVBO() {
     // 1. ЧЕТЫРЁХУГОЛЬНИК: 4 угла = 4 разных цвета
-    // Формат: X, Y, R, G, B
     std::vector<float> quadVertices = {
         // Треугольник 1
         -0.5f,  0.5f,  1.0f, 0.0f, 0.0f,  // Верхний левый — красный
@@ -123,14 +134,12 @@ void InitVBO() {
     float endAngle = 5.0f * PI / 6.0f;
     float step = (endAngle - startAngle) / sectors;
 
-    // Цвет центра — белый (нейтральный, чтобы градиент шёл от него)
     float centerColor[3] = { 1.0f, 1.0f, 1.0f };
 
     for (int i = 0; i < sectors; ++i) {
         float a1 = startAngle + i * step;
         float a2 = startAngle + (i + 1) * step;
 
-        // Цвет зависит от угла: используем sin/cos для плавного перехода
         float r1 = 0.5f + 0.5f * std::cos(a1);
         float g1 = 0.5f + 0.5f * std::sin(a1);
         float b1 = 0.5f + 0.5f * std::cos(a1 + 2.0f * PI / 3.0f);
@@ -167,7 +176,6 @@ void InitVBO() {
     std::vector<float> pentagonVertices;
     float pentRadius = 0.65f;
 
-    // Палитра для 5 вершин пятиугольника
     float palette[5][3] = {
         {1.0f, 0.2f, 0.2f},  // красный
         {1.0f, 0.8f, 0.0f},  // оранжевый
@@ -216,6 +224,16 @@ void Draw(GLFWwindow* window) {
     GLint aspectLoc = glGetUniformLocation(Program, "uAspect");
     glUniform1f(aspectLoc, aspect);
 
+    // Передаём режим закрашивания и цвет для режима 2
+    GLint modeLoc = glGetUniformLocation(Program, "uMode");
+    GLint colorLoc = glGetUniformLocation(Program, "uColor");
+    glUniform1i(modeLoc, renderMode);
+
+    // Цвет для uniform-режима можно задать свой для каждой фигуры
+    if (currentShape == 1)      glUniform3f(colorLoc, 0.9f, 0.3f, 0.3f); // красноватый
+    else if (currentShape == 2) glUniform3f(colorLoc, 0.3f, 0.7f, 0.9f); // голубой
+    else                        glUniform3f(colorLoc, 0.9f, 0.8f, 0.2f); // жёлтый
+
     if (currentShape == 1) {
         glBindVertexArray(VAO_Quad);
         glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -246,9 +264,15 @@ void Release() {
 
 void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
     if (action == GLFW_PRESS) {
+        // Выбор фигуры
         if (key == GLFW_KEY_1) currentShape = 1;
         if (key == GLFW_KEY_2) currentShape = 2;
         if (key == GLFW_KEY_3) currentShape = 3;
+
+        // Выбор режима закрашивания
+        if (key == GLFW_KEY_G) renderMode = 0; // градиент (пункт 4)
+        if (key == GLFW_KEY_C) renderMode = 1; // константа в шейдере (пункт 2)
+        if (key == GLFW_KEY_U) renderMode = 2; // uniform из программы (пункт 3)
     }
 }
 
@@ -263,7 +287,9 @@ int main() {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-    GLFWwindow* window = glfwCreateWindow(700, 700, "Lab 11 - Gradient (Keys: 1-Quad, 2-Fan, 3-Pentagon)", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(700, 700,
+        "Lab 11 - Gradient (1-Quad, 2-Fan, 3-Pentagon | G-Gradient, C-Const, U-Uniform)",
+        NULL, NULL);
     if (!window) {
         glfwTerminate();
         return -1;
