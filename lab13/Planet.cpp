@@ -2,13 +2,15 @@
 #include <cmath>
 
 Planet::Planet() :
+    mesh(nullptr),
     orbitRadius(0.0f), orbitSpeed(0.0f), spinSpeed(0.0f),
-    size(1.0f), mix(0.7f), isSun(false) {}
+    size(1.0f), mix(0.7f), isSun(false) {
+}
 
-void Planet::setup(Mesh&& mesh, Texture&& texture,
+void Planet::setup(const Mesh* mesh, Texture&& texture,
     float orbitRadius, float orbitSpeed, float spinSpeed,
     float size, float mix, bool isSun) {
-    this->mesh = std::move(mesh);
+    this->mesh = mesh;
     this->texture = std::move(texture);
     this->orbitRadius = orbitRadius;
     this->orbitSpeed = orbitSpeed;

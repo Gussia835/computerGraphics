@@ -48,6 +48,8 @@ void Renderer::render(GLFWwindow* window, float time) {
     shader.setMat4("uProjection", projection.m);
 
     for (auto& p : scene.planets) {
+        if (!p.mesh || p.mesh->VAO == 0) continue;
+
         Mat4 model = p.getModelMatrix(time);
         shader.setMat4("uModel", model.m);
 
@@ -55,7 +57,7 @@ void Renderer::render(GLFWwindow* window, float time) {
         shader.setInt("uTexture", 0);
         shader.setFloat("uMix", p.mix);
 
-        p.mesh.draw();
+        p.mesh->draw();
     }
 }
 

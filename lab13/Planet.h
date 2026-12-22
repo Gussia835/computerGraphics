@@ -5,7 +5,7 @@
 
 class Planet {
 public:
-    Mesh mesh;
+    const Mesh* mesh = nullptr;
     Texture texture;
     float orbitRadius;
     float orbitSpeed;
@@ -16,7 +16,7 @@ public:
 
     Planet();
 
-    void setup(Mesh&& mesh, Texture&& texture,
+    void setup(const Mesh* mesh, Texture&& texture,
         float orbitRadius, float orbitSpeed, float spinSpeed,
         float size, float mix, bool isSun);
 
