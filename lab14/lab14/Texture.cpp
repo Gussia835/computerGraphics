@@ -1,6 +1,9 @@
 #include "Texture.h"
 #include <vector>
 #include <cmath>
+#include <iostream>
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 
 static void hsvToRgb(float h, float s, float v, float& r, float& g, float& b) {
     float c = v * s;
@@ -43,12 +46,17 @@ Texture Texture::createProcedural(int size, float hShift) {
             float u = (float)x / (float)(size - 1);
             float v = (float)y / (float)(size - 1);
             float r, g, b;
-            hsvToRgb(fmodf(u * 360.0f + hShift, 360.0f), 0.8f, 0.9f, r, g, b);
-            float stripe = 0.7f + 0.3f * sinf(v * 20.0f);
+            hsvToRgb(fmodf(u * 360.0f + hShift, 360.0f), 0.85f, 0.95f, r, g, b);
+
+            // Чёткий клетчатый узор (8x8 клеток), чтобы текстура сразу бросалась в глаза
+            int cellX = (int)(u * 8.0f);
+            int cellY = (int)(v * 8.0f);
+            float pattern = ((cellX + cellY) % 2 == 0) ? 1.0f : 0.35f;
+
             size_t idx = ((size_t)y * (size_t)size + (size_t)x) * 3;
-            data[idx + 0] = (unsigned char)(r * stripe * 255.0f);
-            data[idx + 1] = (unsigned char)(g * stripe * 255.0f);
-            data[idx + 2] = (unsigned char)(b * stripe * 255.0f);
+            data[idx + 0] = (unsigned char)(r * pattern * 255.0f);
+            data[idx + 1] = (unsigned char)(g * pattern * 255.0f);
+            data[idx + 2] = (unsigned char)(b * pattern * 255.0f);
         }
     }
 
@@ -61,6 +69,32 @@ Texture Texture::createProcedural(int size, float hShift) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    return tex;
+}
+
+Texture Texture::loadFromFile(const char* path, float fallbackHueShift) {
+    int w = 0, h = 0, ch = 0;
+    // В ObjLoader мы уже переворачиваем V (uv.v = 1.0f - uv.v), поэтому здесь flip не включаем
+    stbi_set_flip_vertically_on_load(false);
+    unsigned char* img = stbi_load(path, &w, &h, &ch, 0);
+    if (!img) {
+        std::cout << "[Texture] Файл не найден: " << path << " -> использую процедурную\n";
+        return createProcedural(256, fallbackHueShift);
+    }
+
+    GLenum fmt = (ch == 4) ? GL_RGBA : (ch == 1 ? GL_RED : GL_RGB);
+    Texture tex;
+    glGenTextures(1, &tex.id);
+    glBindTexture(GL_TEXTURE_2D, tex.id);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // защита от сдвига строк при ширине, не кратной 4
+    glTexImage2D(GL_TEXTURE_2D, 0, fmt, w, h, 0, fmt, GL_UNSIGNED_BYTE, img);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    stbi_image_free(img);
     return tex;
 }
 

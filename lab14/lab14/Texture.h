@@ -15,5 +15,6 @@ public:
     Texture& operator=(Texture&& other) noexcept;
 
     static Texture createProcedural(int size, float hShift);
+    static Texture loadFromFile(const char* path, float fallbackHueShift = 0.0f);
     void bind(int slot) const;
 };
