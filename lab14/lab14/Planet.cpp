@@ -3,11 +3,14 @@
 
 Planet::Planet() :
     orbitRadius(0.0f), orbitSpeed(0.0f), spinSpeed(0.0f),
-    size(1.0f), mix(0.7f), isSun(false) {}
+    size(1.0f), mix(0.7f), isSun(false),
+    lightingModel(LightingModel::Phong) {
+}
 
 void Planet::setup(Mesh&& mesh, Texture&& texture,
     float orbitRadius, float orbitSpeed, float spinSpeed,
-    float size, float mix, bool isSun) {
+    float size, float mix, bool isSun,
+    LightingModel lightingModel) {
     this->mesh = std::move(mesh);
     this->texture = std::move(texture);
     this->orbitRadius = orbitRadius;
@@ -16,6 +19,7 @@ void Planet::setup(Mesh&& mesh, Texture&& texture,
     this->size = size;
     this->mix = mix;
     this->isSun = isSun;
+    this->lightingModel = lightingModel;
 }
 
 Mat4 Planet::getModelMatrix(float time) const {

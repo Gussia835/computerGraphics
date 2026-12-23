@@ -46,6 +46,8 @@ static const char* FragShaderSource = R"(
     uniform sampler2D uTexture;
     uniform float uMix;
     uniform vec3 uAmbient;
+    uniform vec3 uViewPos;
+    uniform int uLightingModel;   // 0 = Phong, 1 = Toon, 2 = Oren-Nayar
 
     uniform int uLightCount;
     uniform int uLightType[MAX_LIGHTS];
@@ -60,26 +62,59 @@ static const char* FragShaderSource = R"(
 
     const float PI = 3.14159265359;
 
+    // ---------- Phong ----------
+    vec3 shadePhong(vec3 N, vec3 L, vec3 V, vec3 lightColor, vec3 albedo) {
+        float diff = max(dot(N, L), 0.0);
+        vec3 R = reflect(-L, N);
+        float spec = pow(max(dot(R, V), 0.0), 32.0);
+        return albedo * lightColor * diff + lightColor * spec * 0.5;
+    }
+
+    // ---------- Toon ----------
+    vec3 shadeToon(vec3 N, vec3 L, vec3 V, vec3 lightColor, vec3 albedo) {
+        float diff = dot(N, L);
+        float levels = 4.0;
+        float q = floor(diff * levels) / levels;
+        q = clamp(q, 0.0, 1.0);
+        vec3 R = reflect(-L, N);
+        float spec = step(0.9, dot(R, V));
+        return albedo * lightColor * q + lightColor * spec * 0.3;
+    }
+
+    // ---------- Oren-Nayar (slides 31-36) ----------
+    vec3 shadeOrenNayar(vec3 N, vec3 L, vec3 V, vec3 lightColor, vec3 albedo) {
+        float NdotL = max(dot(N, L), 0.0);
+        float NdotV = max(dot(N, V), 0.0);
+
+        float sigma = 0.5;
+        float sigma2 = sigma * sigma;
+        float A = 1.0 - 0.5 * sigma2 / (sigma2 + 0.33);
+        float B = 0.45 * sigma2 / (sigma2 + 0.09);
+
+        float gamma = dot(V - N * NdotV, L - N * NdotL);
+        float sinAlpha = sqrt(1.0 - min(NdotL, NdotV) * min(NdotL, NdotV));
+        float tanBeta = sqrt(1.0 - max(NdotL, NdotV) * max(NdotL, NdotV))
+                      / max(max(NdotL, NdotV), 0.001);
+
+        float on = NdotL * (A + B * max(0.0, gamma) * sinAlpha * tanBeta);
+        return albedo * lightColor * on;
+    }
+
     void main() {
         vec4 tex = texture(uTexture, vTexCoord);
         vec3 albedo = mix(vColor, tex.rgb, uMix);
         vec3 N = normalize(vNormal);
+        vec3 V = normalize(uViewPos - vWorldPos);
 
-        // ==================== LIGHT SOURCES ====================
-        // Evaluate every configured light using polygon normals.
-        // Types: 0 = Point, 1 = Directional, 2 = Spot.
-        // This accumulates incoming light. The surface lighting model
-        // (Phong / Toon / another model) can replace the final combination below.
         vec3 incoming = vec3(0.0);
 
         for (int i = 0; i < uLightCount; ++i) {
-            vec3 L = vec3(0.0, 1.0, 0.0); // direction from surface to light
+            vec3 L = vec3(0.0, 1.0, 0.0);
             float attenuation = 1.0;
             float spotFactor = 1.0;
 
             if (uLightType[i] == 1) {
-                // Directional light: rays are parallel and travel along uLightDirection.
-                // Position does not affect it.
+                // Directional light
                 L = normalize(-uLightDirection[i]);
             } else {
                 vec3 toLight = uLightPosition[i] - vWorldPos;
@@ -94,8 +129,7 @@ static const char* FragShaderSource = R"(
                 attenuation = 1.0 / max(denom, 0.0001);
 
                 if (uLightType[i] == 2) {
-                    // Spot light: cone around uLightDirection.
-                    // uLightConeAngle is the full apex angle in degrees.
+                    // Spot light
                     float halfAngle = clamp(uLightConeAngle[i], 1.0, 179.0) * 0.5 * PI / 180.0;
                     float cosOuter = cos(halfAngle);
                     float cosInner = cos(halfAngle * 0.85);
@@ -111,11 +145,15 @@ static const char* FragShaderSource = R"(
                 }
             }
 
-            float NdotL = max(dot(N, L), 0.0);
-            incoming += uLightColor[i] * uLightIntensity[i] * attenuation * spotFactor * NdotL;
+            vec3 contrib;
+            if (uLightingModel == 0)      contrib = shadePhong(N, L, V, uLightColor[i], albedo);
+            else if (uLightingModel == 1) contrib = shadeToon(N, L, V, uLightColor[i], albedo);
+            else                          contrib = shadeOrenNayar(N, L, V, uLightColor[i], albedo);
+
+            incoming += contrib * uLightIntensity[i] * attenuation * spotFactor;
         }
 
-        vec3 color = albedo * (uAmbient + incoming);
+        vec3 color = albedo * uAmbient + incoming;
         FragColor = vec4(color, 1.0);
     }
 )";
@@ -137,6 +175,7 @@ void Renderer::render(GLFWwindow* window, float time) {
     shader.setMat4("uView", view.m);
     shader.setMat4("uProjection", projection.m);
     shader.setVec3("uAmbient", Vec3(0.08f, 0.08f, 0.09f));
+    shader.setVec3("uViewPos", Vec3(camera.posX, camera.posY, camera.posZ));
 
     // Pack the configured lights into uniform arrays.
     int lightCount = std::min((int)scene.lights.size(), MAX_LIGHTS);
@@ -189,6 +228,7 @@ void Renderer::render(GLFWwindow* window, float time) {
     for (auto& p : scene.planets) {
         Mat4 model = p.getModelMatrix(time);
         shader.setMat4("uModel", model.m);
+        shader.setInt("uLightingModel", (int)p.lightingModel);
 
         p.texture.bind(0);
         shader.setInt("uTexture", 0);
