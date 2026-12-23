@@ -5,7 +5,7 @@
 
 class Scene {
 public:
-    Mesh sharedMesh;             // владелец меша (один на всех)
+    std::vector<Mesh> meshes;    // владелец всех уникальных мешей
     std::vector<Planet> planets;
 
     void init();
